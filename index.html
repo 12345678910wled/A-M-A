@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>شات الطوارئ الخاص</title>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        :root {
+            --bg-gradient: linear-gradient(135deg, #a8b2ea 0%, #e2b3db 50%, #f9cad7 100%);
+            --card-bg: rgba(255, 255, 255, 0.95);
+            --text-color: #333;
+            --chat-bg: #fcfbfe;
+            --other-bubble: #ffffff;
+            --header-bg: #ffffff;
+            --input-bg: #fafafa;
+            --border-color: #f0f0f0;
+        }
+
+        body.dark-mode {
+            --bg-gradient: linear-gradient(135deg, #121212 0%, #1a1a2e 50%, #16213e 100%);
+            --card-bg: rgba(25, 25, 35, 0.95);
+            --text-color: #e0e0e0;
+            --chat-bg: #0f0f15;
+            --other-bubble: #1f1f2e;
+            --header-bg: #181824;
+            --input-bg: #1a1a26;
+            --border-color: #2a2a3d;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+        
+        html, body {
+            height: 100%; width: 100%; overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: var(--bg-gradient);
+            transition: background 0.3s ease;
+        }
+
+        .app-container {
+            display: flex; justify-content: center; align-items: center;
+            width: 100%; height: 100dvh; padding: 10px;
+        }
+
+        .chat-card {
+            background: var(--card-bg);
+            width: 100%; max-width: 480px; height: 100%; max-height: 850px;
+            border-radius: 20px; box-shadow: 0 15px 35px rgba(0, 0, 0, 0.2);
+            display: flex; flex-direction: column; overflow: hidden;
+            position: relative; color: var(--text-color);
+        }
+
+        .header {
+            padding: 12px 18px; background: var(--header-bg);
+            border-bottom: 1px solid var(--border-color);
+            display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;
+        }
+
+        .header-info h2 { font-size: 1.05rem; display: flex; align-items: center; gap: 6px; }
+        .partner-status { font-size: 0.72rem; opacity: 0.8; margin-top: 2px; display: flex; align-items: center; gap: 5px; }
+        .header-controls { display: flex; align-items: center; gap: 10px; }
+
+        .theme-btn { background: none; border: none; font-size: 1.3rem; cursor: pointer; transition: transform 0.2s; }
+        .theme-btn:active { transform: scale(0.85); }
+
+        .status-badge {
+            font-size: 0.75rem; padding: 4px 10px; border-radius: 20px;
+            background: #ffebee; color: #d32f2f; display: flex; align-items: center; gap: 6px;
+        }
+        .status-badge.online { background: #e8f5e9; color: #2e7d32; }
+
+        .dot { width: 7px; height: 7px; border-radius: 50%; background-color: currentColor; }
+        .dot-partner { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background-color: #aaa; }
+        .dot-partner.online { background-color: #2e7d32; }
+
+        .chat-box {
+            flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column;
+            gap: 14px; background: var(--chat-bg); -webkit-overflow-scrolling: touch;
+        }
+
+        .msg-wrapper {
+            display: flex; flex-direction: column; max-width: 82%;
+            position: relative; user-select: none; -webkit-user-select: none;
+        }
+
+        .msg-wrapper.me { align-self: flex-start; }
+        .msg-wrapper.other { align-self: flex-end; }
+
+        .sender-info {
+            font-size: 0.75rem; opacity: 0.8; margin-bottom: 3px;
+            display: flex; align-items: center; gap: 4px;
+        }
+        .me .sender-info { justify-content: flex-start; }
+        .other .sender-info { justify-content: flex-end; }
+
+        .bubble {
+            padding: 10px 14px; font-size: 0.95rem; line-height: 1.4; word-break: break-word;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05); position: relative; cursor: pointer;
+        }
+
+        .me .bubble {
+            background: linear-gradient(135deg, #ec4883, #f06292); color: white;
+            border-radius: 18px 18px 2px 18px;
+        }
+
+        .other .bubble {
+            background: var(--other-bubble); color: var(--text-color);
+            border: 1px solid var(--border-color); border-radius: 18px 18px 18px 2px;
+        }
+
+        /* شريط التفاعلات المنبثق على الرسالة */
+        .reaction-bar {
+            display: none; position: absolute; top: -38px; background: var(--header-bg);
+            border: 1px solid var(--border-color); border-radius: 20px; padding: 3px 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 100; gap: 6px;
+        }
+        .me .reaction-bar { right: 0; }
+        .other .reaction-bar { left: 0; }
+
+        .reaction-bar button {
+            background: none; border: none; font-size: 1.1rem; cursor: pointer; transition: transform 0.15s;
+        }
+        .reaction-bar button:hover { transform: scale(1.3); }
+
+        .reactions-container {
+            display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px;
+        }
+        .reaction-badge {
+            background: var(--header-bg); border: 1px solid var(--border-color);
+            border-radius: 12px; padding: 2px 6px; font-size: 0.75rem;
+            display: flex; align-items: center; gap: 3px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+        }
+
+        .reply-quote {
+            background: rgba(0, 0, 0, 0.08); border-right: 3px solid #ec4883;
+            padding: 4px 8px; border-radius: 6px; font-size: 0.75rem; margin-bottom: 6px;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .me .reply-quote { background: rgba(255, 255, 255, 0.25); border-right: 3px solid #ffffff; }
+
+        .msg-footer {
+            display: flex; justify-content: flex-end; align-items: center;
+            gap: 4px; font-size: 0.65rem; margin-top: 4px; opacity: 0.85;
+        }
+
+        /* مؤشر مشاهدة الرسالة (صحين) */
+        .read-status { font-weight: bold; font-size: 0.75rem; margin-right: 2px; }
+        .read-status.read { color: #00e676; }
+        .read-status.unread { color: rgba(255, 255, 255, 0.7); }
+
+        /* مؤشر جاري الكتابة + ثلاث نقط */
+        .typing-indicator {
+            display: none; align-items: center; gap: 6px; padding: 6px 14px;
+            font-size: 0.8rem; opacity: 0.85; color: var(--text-color); background: var(--header-bg);
+            border-top: 1px solid var(--border-color);
+        }
+        .dots-container { display: inline-flex; gap: 3px; align-items: center; }
+        .dot-animated {
+            width: 4px; height: 4px; border-radius: 50%; background-color: var(--text-color);
+            animation: typingBounce 1.4s infinite ease-in-out both;
+        }
+        .dot-animated:nth-child(1) { animation-delay: -0.32s; }
+        .dot-animated:nth-child(2) { animation-delay: -0.16s; }
+
+        @keyframes typingBounce {
+            0%, 80%, 100% { transform: scale(0); opacity: 0.3; }
+            40% { transform: scale(1.2); opacity: 1; }
+        }
+
+        .input-container {
+            background: var(--header-bg); border-top: 1px solid var(--border-color);
+            display: flex; flex-direction: column; flex-shrink: 0;
+        }
+
+        .reply-preview-bar {
+            display: none; justify-content: space-between; align-items: center;
+            background: rgba(236, 72, 131, 0.12); padding: 8px 14px; font-size: 0.82rem; border-bottom: 1px solid var(--border-color);
+        }
+        .cancel-reply { cursor: pointer; color: #ec4883; font-weight: bold; }
+
+        .emoji-picker-container {
+            display: none; max-height: 150px; overflow-y: auto; padding: 8px 12px;
+            background: var(--input-bg); border-bottom: 1px solid var(--border-color); gap: 8px; flex-wrap: wrap;
+        }
+
+        .emoji-btn {
+            background: var(--header-bg); border: 1px solid var(--border-color); font-size: 1.2rem;
+            padding: 5px 8px; border-radius: 10px; cursor: pointer;
+        }
+        .emoji-btn:active { transform: scale(0.88); }
+
+        .input-area { padding: 8px 12px 10px 12px; display: flex; gap: 6px; align-items: center; }
+
+        input {
+            flex: 1; padding: 12px 16px; border: 1.5px solid #f0a8d0; border-radius: 25px;
+            outline: none; font-size: 0.95rem; background: var(--input-bg); color: var(--text-color);
+        }
+
+        .action-btn {
+            width: 42px; height: 42px; border: none; border-radius: 50%;
+            display: flex; justify-content: center; align-items: center; cursor: pointer; flex-shrink: 0; font-size: 1.2rem;
+        }
+
+        .toggle-emoji-btn { background: var(--input-bg); color: var(--text-color); }
+        .send-btn { background: #ec4883; color: white; box-shadow: 0 4px 10px rgba(236, 72, 131, 0.3); }
+        .send-btn svg { width: 18px; height: 18px; fill: white; transform: rotate(180deg); }
+
+        .action-menu {
+            display: none; position: fixed; background: var(--header-bg); border: 1px solid var(--border-color);
+            box-shadow: 0 10px 25px rgba(0,0,0,0.25); border-radius: 14px; z-index: 1000; overflow: hidden; flex-direction: column;
+        }
+        .action-menu button {
+            padding: 12px 20px; border: none; background: none; text-align: right; font-size: 0.88rem;
+            color: var(--text-color); cursor: pointer; display: flex; align-items: center; gap: 8px;
+        }
+        .action-menu button:hover { background: rgba(236, 72, 131, 0.1); }
+        .action-menu button.delete-btn { color: #e53935; }
+
+        .modal-overlay {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5); backdrop-filter: blur(3px);
+            z-index: 2000; justify-content: center; align-items: center;
+        }
+        .modal-box {
+            background: var(--header-bg); padding: 22px 20px; border-radius: 18px;
+            width: 85%; max-width: 320px; text-align: center; box-shadow: 0 15px 30px rgba(0,0,0,0.3);
+            color: var(--text-color);
+        }
+        .modal-box h3 { font-size: 1rem; margin-bottom: 18px; }
+        .modal-buttons { display: flex; justify-content: center; gap: 12px; }
+        .modal-btn { flex: 1; padding: 10px 0; border: none; border-radius: 12px; font-weight: bold; cursor: pointer; font-size: 0.9rem; }
+        .modal-btn.confirm { background: #e53935; color: white; }
+        .modal-btn.cancel { background: var(--input-bg); color: var(--text-color); border: 1px solid var(--border-color); }
+    </style>
+</head>
+<body>
+
+    <div class="app-container">
+        <div class="chat-card">
+            <div class="header">
+                <div class="header-info">
+                    <h2>🌸 شات الطوارئ</h2>
+                    <div class="partner-status">
+                        <span id="partner-dot" class="dot-partner"></span>
+                        <span id="partner-text">الطرف الثاني: غائب</span>
+                    </div>
+                </div>
+                <div class="header-controls">
+                    <button class="theme-btn" onclick="toggleTheme()" title="تغيير المظهر">🤍</button>
+                    <div id="status" class="status-badge">
+                        <span class="dot"></span>
+                        <span id="status-text">اتصال...</span>
+                    </div>
+                </div>
+            </div>
+
+            <div id="chat-box" class="chat-box"></div>
+
+            <!-- مؤشر يكتب الآن مع النقط الثلاث المتحركة -->
+            <div id="typing-box" class="typing-indicator">
+                <span id="typing-text">يكتب الآن...</span>
+                <div class="dots-container">
+                    <span class="dot-animated"></span>
+                    <span class="dot-animated"></span>
+                    <span class="dot-animated"></span>
+                </div>
+            </div>
+
+            <div class="input-container">
+                <div id="reply-bar" class="reply-preview-bar">
+                    <span id="reply-text-preview">رد على: ...</span>
+                    <span class="cancel-reply" onclick="cancelReply()">✕</span>
+                </div>
+
+                <div id="emoji-picker" class="emoji-picker-container">
+                    <button class="emoji-btn" onclick="addEmoji('👉🏼')">👉🏼</button>
+                    <button class="emoji-btn" onclick="addEmoji('👈🏼')">👈🏼</button>
+                    <button class="emoji-btn" onclick="addEmoji('👏')">👏</button>
+                    <button class="emoji-btn" onclick="addEmoji('🤝')">🤝</button>
+                    <button class="emoji-btn" onclick="addEmoji('👍')">👍</button>
+                    <button class="emoji-btn" onclick="addEmoji('👎')">👎</button>
+                    <button class="emoji-btn" onclick="addEmoji('💪🏻')">💪🏻</button>
+                    <button class="emoji-btn" onclick="addEmoji('💋')">💋</button>
+                    <button class="emoji-btn" onclick="addEmoji('😘')">😘</button>
+                    <button class="emoji-btn" onclick="addEmoji('😚')">😚</button>
+                    <button class="emoji-btn" onclick="addEmoji('🫀')">🫀</button>
+                    <button class="emoji-btn" onclick="addEmoji('❤️')">❤️</button>
+                    <button class="emoji-btn" onclick="addEmoji('💔')">💔</button>
+                    <button class="emoji-btn" onclick="addEmoji('❤️‍🔥')">❤️‍🔥</button>
+                    <button class="emoji-btn" onclick="addEmoji('😂')">😂</button>
+                    <button class="emoji-btn" onclick="addEmoji('🤣')">🤣</button>
+                    <button class="emoji-btn" onclick="addEmoji('🙂')">🙂</button>
+                    <button class="emoji-btn" onclick="addEmoji('🙃')">🙃</button>
+                    <button class="emoji-btn" onclick="addEmoji('😉')">😉</button>
+                    <button class="emoji-btn" onclick="addEmoji('🫠')">🫠</button>
+                    <button class="emoji-btn" onclick="addEmoji('😁')">😁</button>
+                    <button class="emoji-btn" onclick="addEmoji('😅')">😅</button>
+                    <button class="emoji-btn" onclick="addEmoji('🥲')">🥲</button>
+                    <button class="emoji-btn" onclick="addEmoji('😔')">😔</button>
+                    <button class="emoji-btn" onclick="addEmoji('😏')">😏</button>
+                    <button class="emoji-btn" onclick="addEmoji('😭')">😭</button>
+                    <button class="emoji-btn" onclick="addEmoji('🧐')">🧐</button>
+                    <button class="emoji-btn" onclick="addEmoji('😳')">😳</button>
+                    <button class="emoji-btn" onclick="addEmoji('😮')">😮</button>
+                    <button class="emoji-btn" onclick="addEmoji('😍')">😍</button>
+                    <button class="emoji-btn" onclick="addEmoji('🤩')">🤩</button>
+                    <button class="emoji-btn" onclick="addEmoji('🥳')">🥳</button>
+                    <button class="emoji-btn" onclick="addEmoji('😎')">😎</button>
+                    <button class="emoji-btn" onclick="addEmoji('🤫')">🤫</button>
+                    <button class="emoji-btn" onclick="addEmoji('🫡')">🫡</button>
+                    <button class="emoji-btn" onclick="addEmoji('🔥')">🔥</button>
+                    <button class="emoji-btn" onclick="addEmoji('👌')">👌</button>
+                    <button class="emoji-btn" onclick="addEmoji('🎱')">🎱</button>
+                    <button class="emoji-btn" onclick="addEmoji('🦅')">🦅</button>
+                    <button class="emoji-btn" onclick="addEmoji('🐻')">🐻</button>
+                    <button class="emoji-btn" onclick="addEmoji('✨')">✨</button>
+                    <button class="emoji-btn" onclick="addEmoji('👑')">👑</button>
+                </div>
+
+                <div class="input-area">
+                    <button class="action-btn toggle-emoji-btn" onclick="toggleEmojiPicker()">😃</button>
+                    <input type="text" id="messageInput" placeholder="اكتب رسالتك..." oninput="handleTyping()" onkeypress="handleKeyPress(event)" autocomplete="off" />
+                    <button class="action-btn send-btn" onclick="sendMessage()">
+                        <svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path></svg>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="action-menu" class="action-menu">
+        <button onclick="handleMenuAction('reply')">📌 رد على الرسالة</button>
+        <button id="edit-menu-btn" onclick="handleMenuAction('edit')">✏️ تعديل الرسالة</button>
+        <button id="delete-menu-btn" class="delete-btn" onclick="handleMenuAction('delete')">🗑️ حذف الرسالة</button>
+    </div>
+
+    <div id="delete-modal" class="modal-overlay">
+        <div class="modal-box">
+            <h3>هل تريد حذف هذه الرسالة بالفعل؟</h3>
+            <div class="modal-buttons">
+                <button class="modal-btn confirm" onclick="confirmDelete()">نعم</button>
+                <button class="modal-btn cancel" onclick="closeDeleteModal()">لا</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const SECRET_ROOM = "arshad_masarra_fast_room_889977"; 
+        const PING_ROOM = SECRET_ROOM + "_ping";
+        const TYPING_ROOM = SECRET_ROOM + "_typing";
+        const READ_ROOM = SECRET_ROOM + "_read";
+
+        let USER_NAME = localStorage.getItem('CHAT_USER_NAME');
+        if (!USER_NAME) {
+            USER_NAME = prompt("ادخل اسمك أول مرة فقط:") || "مستخدم";
+            USER_NAME = USER_NAME.trim();
+            localStorage.setItem('CHAT_USER_NAME', USER_NAME);
+        }
+
+        function getAvatar(name) {
+            if (name.includes("ارشد") || name.includes("أرشد")) return "🦅";
+            if (name.includes("مسرة") || name.includes("مسره")) return "🐻";
+            return "👤";
+        }
+
+        const MY_AVATAR = getAvatar(USER_NAME);
+        let savedMessages = JSON.parse(localStorage.getItem('CHAT_MESSAGES')) || [];
+        let selectedReplyMsg = null;
+        let selectedMenuMsg = null;
+        let editingMsgId = null;
+        let typingTimeout = null;
+        let partnerTypingTimer = null;
+        let pressTimer = null;
+
+        const chatBox = document.getElementById('chat-box');
+        const actionMenu = document.getElementById('action-menu');
+        const deleteModal = document.getElementById('delete-modal');
+
+        renderAllMessages();
+
+        const client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', { keepalive: 15 });
+
+        client.on('connect', () => {
+            document.getElementById('status').classList.add('online');
+            document.getElementById('status-text').innerText = "متصل ⚡";
+            client.subscribe(SECRET_ROOM, { qos: 0 });
+            client.subscribe(PING_ROOM, { qos: 0 });
+            client.subscribe(TYPING_ROOM, { qos: 0 });
+            client.subscribe(READ_ROOM, { qos: 0 });
+            setInterval(sendPing, 5000);
+            sendReadReceipt();
+        });
+
+        client.on('offline', () => {
+            document.getElementById('status').classList.remove('online');
+            document.getElementById('status-text').innerText = "يعاد الاتصال...";
+        });
+
+        client.on('message', (topic, message) => {
+            try {
+                const data = JSON.parse(message.toString());
+
+                if (topic === PING_ROOM) {
+                    if (data.user !== USER_NAME) {
+                        updatePartnerStatus('online');
+                    }
+                    return;
+                }
+
+                if (topic === TYPING_ROOM) {
+                    if (data.user !== USER_NAME) {
+                        showTypingIndicator(data.user, data.isTyping);
+                    }
+                    return;
+                }
+
+                if (topic === READ_ROOM) {
+                    if (data.user !== USER_NAME) {
+                        let hasChanges = false;
+                        savedMessages.forEach(m => {
+                            if (m.user === USER_NAME && !m.read) {
+                                m.read = true;
+                                hasChanges = true;
+                            }
+                        });
+                        if (hasChanges) {
+                            localStorage.setItem('CHAT_MESSAGES', JSON.stringify(savedMessages));
+                            renderAllMessages();
+                        }
+                    }
+                    return;
+                }
+
+                if (data.type === 'edit') {
+                    const idx = savedMessages.findIndex(m => m.id === data.id);
+                    if (idx !== -1) {
+                        savedMessages[idx].text = data.text;
+                        savedMessages[idx].edited = true;
+                        localStorage.setItem('CHAT_MESSAGES', JSON.stringify(savedMessages));
+                        renderAllMessages();
+                    }
+                } else if (data.type === 'delete') {
+                    savedMessages = savedMessages.filter(m => m.id !== data.id);
+                    localStorage.setItem('CHAT_MESSAGES', JSON.stringify(savedMessages));
+                    renderAllMessages();
+                } else if (data.type === 'reaction') {
+                    const idx = savedMessages.findIndex(m => m.id === data.id);
+                    if (idx !== -1) {
+                        if (!savedMessages[idx].reactions) savedMessages[idx].reactions = {};
+                        savedMessages[idx].reactions[data.user] = data.emoji;
+                        localStorage.setItem('CHAT_MESSAGES', JSON.stringify(savedMessages));
+                        renderAllMessages();
+                    }
+                } else {
+                    saveMessageToStorage(data);
+                    renderAllMessages();
+                    sendReadReceipt();
+                }
+            } catch(e) {}
+        });
+
+        function toggleTheme() {
+            document.body.classList.toggle('dark-mode');
+            const isDark = document.body.classList.contains('dark-mode');
+            document.querySelector('.theme-btn').innerText = isDark ? '🖤' : '🤍';
+        }
+
+        function updatePartnerStatus(state) {
+            const dot = document.getElementById('partner-dot');
+            const txt = document.getElementById('partner-text');
+            dot.className = 'dot-partner';
+            if (state === 'online') {
+                dot.classList.add('online'); txt.innerText = 'الطرف الثاني: متصل الآن 🟢';
+            } else {
+                txt.innerText = 'الطرف الثاني: غير متصل ⚪';
+            }
+        }
+
+        function sendPing() {
+            if (client.connected) {
+                client.publish(PING_ROOM, JSON.stringify({ user: USER_NAME, time: Date.now() }), { qos: 0 });
+            }
+        }
+
+        function handleTyping() {
+            if (!client.connected) return;
+            client.publish(TYPING_ROOM, JSON.stringify({ user: USER_NAME, isTyping: true }), { qos: 0 });
+            clearTimeout(typingTimeout);
+            typingTimeout = setTimeout(() => {
+                client.publish(TYPING_ROOM, JSON.stringify({ user: USER_NAME, isTyping: false }), { qos: 0 });
+            }, 2000);
+        }
+
+        function showTypingIndicator(user, isTyping) {
+            const typingBox = document.getElementById('typing-box');
+            const typingText = document.getElementById('typing-text');
+            const avatar = getAvatar(user);
+
+            if (isTyping) {
+                typingText.innerText = `${user} ${avatar} يكتب الآن`;
+                typingBox.style.display = 'flex';
+                clearTimeout(partnerTypingTimer);
+                partnerTypingTimer = setTimeout(() => { typingBox.style.display = 'none'; }, 3000);
+            } else {
+                typingBox.style.display = 'none';
+            }
+        }
+
+        function sendReadReceipt() {
+            if (client.connected) {
+                client.publish(READ_ROOM, JSON.stringify({ user: USER_NAME }), { qos: 0 });
+            }
+        }
+
+        function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const text = input.value.trim();
+            if (text === "") return;
+
+            if (client.connected) {
+                client.publish(TYPING_ROOM, JSON.stringify({ user: USER_NAME, isTyping: false }), { qos: 0 });
+            }
+
+            if (editingMsgId) {
+                client.publish(SECRET_ROOM, JSON.stringify({ type: 'edit', id: editingMsgId, text: text }), { qos: 0 });
+                editingMsgId = null;
+                input.value = "";
+                cancelReply();
+                return;
+            }
+
+            const currentTime = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+            const msgId = 'msg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4);
+
+            const payload = { 
+                id: msgId, user: USER_NAME, avatar: MY_AVATAR, text: text, 
+                time: currentTime, status: client.connected ? 'sent' : 'failed',
+                read: false,
+                replyTo: selectedReplyMsg ? { user: selectedReplyMsg.user, text: selectedReplyMsg.text } : null,
+                reactions: {}
+            };
+
+            if (client.connected) client.publish(SECRET_ROOM, JSON.stringify(payload), { qos: 0 });
+            saveMessageToStorage(payload);
+            renderAllMessages();
+
+            input.value = ""; cancelReply();
+            document.getElementById('emoji-picker').style.display = 'none';
+        }
+
+        function toggleReactions(e, msgId) {
+            e.stopPropagation();
+            hideAllReactionBars();
+            const bar = document.getElementById('react-bar-' + msgId);
+            if (bar) { bar.style.display = 'flex'; }
+        }
+
+        function hideAllReactionBars() {
+            document.querySelectorAll('.reaction-bar').forEach(b => b.style.display = 'none');
+        }
+
+        function sendReaction(msgId, emoji) {
+            client.publish(SECRET_ROOM, JSON.stringify({ type: 'reaction', id: msgId, user: USER_NAME, emoji: emoji }), { qos: 0 });
+            hideAllReactionBars();
+        }
+
+        function showMenu(e, msgObj) {
+            e.preventDefault(); e.stopPropagation();
+            hideAllReactionBars();
+            selectedMenuMsg = msgObj;
+
+            const isMe = msgObj.user === USER_NAME;
+            document.getElementById('edit-menu-btn').style.display = isMe ? 'block' : 'none';
+            document.getElementById('delete-menu-btn').style.display = isMe ? 'block' : 'none';
+
+            actionMenu.style.display = 'flex';
+            const x = Math.min(e.clientX || (e.touches && e.touches[0].clientX) || 50, window.innerWidth - 160);
+            const y = Math.min(e.clientY || (e.touches && e.touches[0].clientY) || 50, window.innerHeight - 120);
+
+            actionMenu.style.left = x + 'px'; actionMenu.style.top = y + 'px';
+        }
+
+        function hideMenu() { actionMenu.style.display = 'none'; }
+        document.addEventListener('click', () => { hideMenu(); hideAllReactionBars(); });
+
+        function handleMenuAction(action) {
+            if (!selectedMenuMsg) return;
+            if (action === 'reply') {
+                setReply(selectedMenuMsg);
+            } else if (action === 'edit') {
+                editingMsgId = selectedMenuMsg.id;
+                const input = document.getElementById('messageInput');
+                input.value = selectedMenuMsg.text;
+                input.focus();
+                document.getElementById('reply-text-preview').innerText = `✏️ تعديل رسالتك...`;
+                document.getElementById('reply-bar').style.display = 'flex';
+            } else if (action === 'delete') {
+                deleteModal.style.display = 'flex';
+            }
+            hideMenu();
+        }
+
+        function confirmDelete() {
+            if (selectedMenuMsg) {
+                client.publish(SECRET_ROOM, JSON.stringify({ type: 'delete', id: selectedMenuMsg.id }), { qos: 0 });
+            }
+            closeDeleteModal();
+        }
+
+        function closeDeleteModal() { deleteModal.style.display = 'none'; }
+
+        function toggleEmojiPicker() {
+            const picker = document.getElementById('emoji-picker');
+            picker.style.display = (picker.style.display === 'flex') ? 'none' : 'flex';
+        }
+
+        function addEmoji(emoji) {
+            const input = document.getElementById('messageInput');
+            input.value += emoji; input.focus(); handleTyping();
+        }
+
+        function setReply(msgObj) {
+            editingMsgId = null; selectedReplyMsg = msgObj;
+            document.getElementById('reply-text-preview').innerText = `رد على (${msgObj.user}): ${msgObj.text}`;
+            document.getElementById('reply-bar').style.display = 'flex';
+        }
+
+        function cancelReply() {
+            selectedReplyMsg = null; editingMsgId = null;
+            document.getElementById('reply-bar').style.display = 'none';
+        }
+
+        function handleKeyPress(e) { if (e.key === 'Enter') sendMessage(); }
+
+        function saveMessageToStorage(msgObj) {
+            const idx = savedMessages.findIndex(m => m.id === msgObj.id);
+            if (idx !== -1) savedMessages[idx] = msgObj;
+            else savedMessages.push(msgObj);
+            localStorage.setItem('CHAT_MESSAGES', JSON.stringify(savedMessages));
+        }
+
+        function renderAllMessages() {
+            chatBox.innerHTML = '';
+            savedMessages.forEach(msg => {
+                const isMe = msg.user === USER_NAME;
+                renderBubble(msg, isMe);
+            });
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        function renderBubble(msg, isMe) {
+            const wrapper = document.createElement('div');
+            wrapper.classList.add('msg-wrapper', isMe ? 'me' : 'other');
+
+            const displayAvatar = isMe ? MY_AVATAR : (msg.avatar || getAvatar(msg.user));
+            let replyHTML = msg.replyTo ? `<div class="reply-quote">📌 ${msg.replyTo.user}: ${msg.replyTo.text}</div>` : '';
+            let editedHTML = msg.edited ? `<span>(معدلة)</span>` : '';
+
+            // تصميم علامتي صح وصحين (Read Status)
+            let readIcon = '';
+            if (isMe) {
+                if (msg.read) {
+                    readIcon = `<span class="read-status read" title="تم مشاهدة الرسالة">✓✓</span>`;
+                } else {
+                    readIcon = `<span class="read-status unread" title="تم الإرسال">✓</span>`;
+                }
+            }
+
+            let reactionsHTML = '';
+            if (msg.reactions && Object.keys(msg.reactions).length > 0) {
+                const counts = {};
+                Object.values(msg.reactions).forEach(emoji => { counts[emoji] = (counts[emoji] || 0) + 1; });
+                let badgeContent = '';
+                for (const [emoji, count] of Object.entries(counts)) {
+                    badgeContent += `<span class="reaction-badge">${emoji} ${count > 1 ? count : ''}</span>`;
+                }
+                reactionsHTML = `<div class="reactions-container">${badgeContent}</div>`;
+            }
+
+            wrapper.innerHTML = `
+                <div id="react-bar-${msg.id}" class="reaction-bar">
+                    <button onclick="sendReaction('${msg.id}', '😂')">😂</button>
+                    <button onclick="sendReaction('${msg.id}', '😯')">😯</button>
+                    <button onclick="sendReaction('${msg.id}', '❤️')">❤️</button>
+                    <button onclick="sendReaction('${msg.id}', '🔥')">🔥</button>
+                    <button onclick="sendReaction('${msg.id}', '👍')">👍</button>
+                    <button onclick="sendReaction('${msg.id}', '👏')">👏</button>
+                </div>
+
+                <div class="sender-info">
+                    <span>${displayAvatar}</span>
+                    <span>${isMe ? 'أنت' : msg.user}</span>
+                </div>
+                <div class="bubble" onclick="toggleReactions(event, '${msg.id}')">
+                    ${replyHTML}
+                    <div>${msg.text}</div>
+                    <div class="msg-footer">
+                        ${editedHTML}
+                        <span>${msg.time || ''}</span>
+                        ${readIcon}
+                    </div>
+                </div>
+                ${reactionsHTML}
+            `;
+
+            wrapper.oncontextmenu = (e) => showMenu(e, msg);
+            wrapper.ontouchstart = (e) => { pressTimer = setTimeout(() => showMenu(e, msg), 600); };
+            wrapper.ontouchend = () => clearTimeout(pressTimer);
+            wrapper.ontouchmove = () => clearTimeout(pressTimer);
+
+            chatBox.appendChild(wrapper);
+        }
+    </script>
+</body>
+</html>
